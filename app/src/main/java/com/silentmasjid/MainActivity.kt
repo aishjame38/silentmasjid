@@ -19,8 +19,20 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class MainActivity : AppCompatActivity() {
+    private val mosqueSearchExecutor: Executor = Executors.newSingleThreadExecutor()
     private lateinit var statusText: TextView
     private lateinit var locationText: TextView
     private lateinit var radiusLabel: TextView
@@ -56,10 +68,10 @@ class MainActivity : AppCompatActivity() {
         val radiusSlider = findViewById<Slider>(R.id.radiusSlider)
 
         enabledSwitch.isChecked = Preferences.isEnabled(this)
-        radiusSlider.value = Preferences.getRadius(this).coerceIn(50f, 500f)
+        radiusSlider.value = Preferences.getRadius(this).coerceIn(1f, 500f)
         radiusLabel.text = "Silence radius: ${radiusSlider.value.toInt()} m"
 
-        setLocationButton.setOnClickListener { saveCurrentLocation() }
+        setLocationButton.setOnClickListener { findNearestMosque() }
 
         radiusSlider.addOnChangeListener { _, value, fromUser ->
             radiusLabel.text = "Silence radius: ${value.toInt()} m"
@@ -94,7 +106,7 @@ class MainActivity : AppCompatActivity() {
         updateStatus()
     }
 
-    private fun saveCurrentLocation() {
+    private fun findNearestMosque() {
         val fineGranted = ContextCompat.checkSelfPermission(
             this, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -120,11 +132,7 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "Could not get your location", Toast.LENGTH_LONG).show()
                         return@addOnSuccessListener
                     }
-                    Preferences.setLocation(this, location.latitude, location.longitude)
-                    locationText.text =
-                        "Saved: ${"%.5f".format(location.latitude)}, ${"%.5f".format(location.longitude)}"
-                    if (Preferences.isEnabled(this)) GeofenceManager.add(this)
-                    updateStatus()
+                    searchNearestMosque(location.latitude, location.longitude)
                 }
                 .addOnFailureListener {
                     Toast.makeText(this, "Could not get your location", Toast.LENGTH_LONG).show()
@@ -132,6 +140,165 @@ class MainActivity : AppCompatActivity() {
         } catch (error: SecurityException) {
             Toast.makeText(this, "Location permission is required", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private data class MosqueResult(
+        val name: String?,
+        val latitude: Double,
+        val longitude: Double,
+        val distanceMeters: Double
+    )
+
+    private fun searchNearestMosque(currentLatitude: Double, currentLongitude: Double) {
+        Toast.makeText(this, "Searching for nearest mosque...", Toast.LENGTH_SHORT).show()
+
+        mosqueSearchExecutor.execute {
+            try {
+                val latDelta = 0.018
+                val lonDelta = 0.018
+                val query = """
+                    [out:json][timeout:20];
+                    (
+                      node["amenity"="place_of_worship"]
+                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
+                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                      way["amenity"="place_of_worship"]
+                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
+                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                      relation["amenity"="place_of_worship"]
+                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
+                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                    );
+                    out center tags;
+                """.trimIndent()
+
+                val url = URL(
+                    "https://overpass-api.de/api/interpreter?" +
+                        "data=" + URLEncoder.encode(query, "UTF-8")
+                )
+                val connection = url.openConnection() as HttpURLConnection
+                connection.connectTimeout = 20_000
+                connection.readTimeout = 20_000
+                connection.requestMethod = "GET"
+
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                    throw IllegalStateException("Map search returned ${connection.responseCode}")
+                }
+
+                val response = connection.inputStream.bufferedReader().use { it.readText() }
+                connection.disconnect()
+
+                val mosques = parseMosques(JSONObject(response))
+                val nearest = mosques
+                    .map { mosque ->
+                        val distance = distanceMeters(
+                            currentLatitude,
+                            currentLongitude,
+                            mosque.latitude,
+                            mosque.longitude
+                        )
+                        MosqueResult(
+                            mosque.name,
+                            mosque.latitude,
+                            mosque.longitude,
+                            distance
+                        )
+                    }
+                    .filter { it.distanceMeters <= 2000.0 }
+                    .minByOrNull { it.distanceMeters }
+
+                runOnUiThread {
+                    if (nearest == null) {
+                        Toast.makeText(
+                            this,
+                            "No mosque found within 2 km",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@runOnUiThread
+                    }
+
+                    Preferences.setLocation(this, nearest.latitude, nearest.longitude)
+                    val mosqueName = nearest.name?.takeIf { it.isNotBlank() }
+                    locationText.text = if (mosqueName != null) {
+                        "$mosqueName — ${nearest.distanceMeters.toInt()} m away"
+                    } else {
+                        "Nearest mosque — ${nearest.distanceMeters.toInt()} m away"
+                    }
+                    if (Preferences.isEnabled(this)) GeofenceManager.add(this)
+                    updateStatus()
+                    Toast.makeText(
+                        this,
+                        "Mosque selected automatically",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "Could not search map: ${error.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun parseMosques(json: JSONObject): List<MosqueResult> {
+        val elements = json.optJSONArray("elements") ?: return emptyList()
+        val mosques = mutableListOf<MosqueResult>()
+
+        for (index in 0 until elements.length()) {
+            val element = elements.optJSONObject(index) ?: continue
+            val latitude = if (element.has("lat")) {
+                element.optDouble("lat", Double.NaN)
+            } else {
+                element.optJSONObject("center")?.optDouble("lat", Double.NaN) ?: Double.NaN
+            }
+            val longitude = if (element.has("lon")) {
+                element.optDouble("lon", Double.NaN)
+            } else {
+                element.optJSONObject("center")?.optDouble("lon", Double.NaN) ?: Double.NaN
+            }
+            if (latitude.isNaN() || longitude.isNaN()) continue
+
+            val tags = element.optJSONObject("tags")
+            val name = tags?.optString("name")?.takeIf { it.isNotBlank() }
+            val religion = tags?.optString("religion")?.lowercase()
+            val denotation = tags?.optString("denomination")?.lowercase()
+            val nameText = name?.lowercase().orEmpty()
+            val isMuslim = religion == "muslim" ||
+                religion == "sunni" ||
+                religion == "shia" ||
+                denotation.contains("sunni") ||
+                denotation.contains("shia") ||
+                nameText.contains("mosque") ||
+                nameText.contains("masjid") ||
+                nameText.contains("jamaat") ||
+                nameText.contains("jama'") ||
+                nameText.contains("palli")
+            if (!isMuslim) continue
+            mosques.add(MosqueResult(name, latitude, longitude, 0.0))
+        }
+
+        return mosques
+    }
+
+    private fun distanceMeters(
+        firstLatitude: Double,
+        firstLongitude: Double,
+        secondLatitude: Double,
+        secondLongitude: Double
+    ): Double {
+        val earthRadiusMeters = 6371000.0
+        val lat1 = Math.toRadians(firstLatitude)
+        val lat2 = Math.toRadians(secondLatitude)
+        val deltaLat = Math.toRadians(secondLatitude - firstLatitude)
+        val deltaLon = Math.toRadians(secondLongitude - firstLongitude)
+        val a = sin(deltaLat / 2).pow(2) +
+            cos(lat1) * cos(lat2) * sin(deltaLon / 2).pow(2)
+        val c = 2 * atan2(sqrt(a), sqrt(1 - a))
+        return earthRadiusMeters * c
     }
 
     private fun openPermissions() {

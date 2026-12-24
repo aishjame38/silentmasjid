@@ -52,7 +52,7 @@
                 android:id="@+id/setLocationButton"
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
-                android:text="Set mosque at my current location"/>
+                android:text="Find nearest mosque automatically"/>
 
             <TextView
                 android:id="@+id/locationText"
@@ -73,9 +73,9 @@
                 android:id="@+id/radiusSlider"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:valueFrom="50"
+                android:valueFrom="1"
                 android:valueTo="500"
-                android:stepSize="25"
+                android:stepSize="1"
                 android:value="100"/>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
