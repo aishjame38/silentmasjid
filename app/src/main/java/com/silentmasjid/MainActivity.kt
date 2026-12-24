@@ -270,8 +270,8 @@ class MainActivity : AppCompatActivity() {
             val isMuslim = religion == "muslim" ||
                 religion == "sunni" ||
                 religion == "shia" ||
-                denotation.contains("sunni") ||
-                denotation.contains("shia") ||
+                denotation?.contains("sunni") == true ||
+                denotation?.contains("shia") == true ||
                 nameText.contains("mosque") ||
                 nameText.contains("masjid") ||
                 nameText.contains("jamaat") ||
