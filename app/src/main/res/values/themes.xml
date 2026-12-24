@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SilentMasjid" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#167D63</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="android:statusBarColor">#167D63</item>
+    </style>
+</resources>
