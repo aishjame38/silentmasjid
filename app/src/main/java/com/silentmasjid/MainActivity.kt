@@ -138,7 +138,8 @@ class MainActivity : AppCompatActivity() {
                         Preferences.setLocation(this, location.latitude, location.longitude)
                         locationText.text =
                             "Saved at your location: ${"%.5f".format(location.latitude)}, ${"%.5f".format(location.longitude)}"
-                        if (Preferences.isEnabled(this)) GeofenceManager.add(this)
+                        enableAutomaticMode()
+                        GeofenceManager.add(this)
                         updateStatus()
                         Toast.makeText(this, "Mosque location saved here", Toast.LENGTH_SHORT).show()
                     } else {
@@ -293,9 +294,15 @@ class MainActivity : AppCompatActivity() {
         Preferences.setLocation(this, mosque.latitude, mosque.longitude)
         val mosqueName = mosque.name?.takeIf { it.isNotBlank() } ?: "Selected mosque"
         locationText.text = "$mosqueName — ${mosque.distanceMeters.toInt()} m away"
-        if (Preferences.isEnabled(this)) GeofenceManager.add(this)
+        enableAutomaticMode()
+        GeofenceManager.add(this)
         updateStatus()
         Toast.makeText(this, "Mosque location saved", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun enableAutomaticMode() {
+        Preferences.setEnabled(this, true)
+        findViewById<SwitchMaterial>(R.id.enabledSwitch).isChecked = true
     }
 
     private fun parseMosques(json: JSONObject): List<MosqueResult> {

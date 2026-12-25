@@ -11,7 +11,7 @@ Open this repository in Android Studio, select the `app` module, and run it on a
 - Do Not Disturb access
 - A location-enabled Android device
 
-In the app, stand at the mosque, tap **Set mosque at my current location**, choose a radius, then enable **Automatic silent mode**.
+In the app, tap **Show nearby mosques**, select your mosque from the list, and choose a radius. Selecting a mosque turns on geofence automation; after the initial permission and mosque setup, the app silences the phone on arrival and restores the previous sound mode when you leave. If your mosque is missing from map data, stand at its entrance and tap **Use my current location instead**.
 
 ## Download the APK from GitHub
 
