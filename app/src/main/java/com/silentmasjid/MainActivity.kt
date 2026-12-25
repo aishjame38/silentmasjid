@@ -195,7 +195,7 @@ class MainActivity : AppCompatActivity() {
                 val response = fetchMapResponse(query)
 
                 val mosques = parseMosques(JSONObject(response))
-                val nearest = mosques
+                val nearbyMosques = mosques
                     .map { mosque ->
                         val distance = distanceMeters(
                             currentLatitude,
@@ -210,72 +210,33 @@ class MainActivity : AppCompatActivity() {
                             distance
                         )
                     }
-
-                    private fun fetchMapResponse(query: String): String {
-                        val endpoints = listOf(
-                            "https://overpass-api.de/api/interpreter",
-                            "https://overpass.kumi.systems/api/interpreter"
-                        )
-                        val failures = mutableListOf<String>()
-
-                        for (endpoint in endpoints) {
-                            var connection: HttpURLConnection? = null
-                            try {
-                                connection = URL(endpoint).openConnection() as HttpURLConnection
-                                connection.connectTimeout = 20_000
-                                connection.readTimeout = 30_000
-                                connection.requestMethod = "POST"
-                                connection.doOutput = true
-                                connection.setRequestProperty(
-                                    "Content-Type",
-                                    "application/x-www-form-urlencoded; charset=UTF-8"
-                                )
-                                connection.setRequestProperty("User-Agent", "SilentMasjid/1.0")
-                                val body = "data=" + URLEncoder.encode(query, "UTF-8")
-                                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-
-                                val responseCode = connection.responseCode
-                                if (responseCode != HttpURLConnection.HTTP_OK) {
-                                    failures.add("$endpoint returned HTTP $responseCode")
-                                    continue
-                                }
-                                return connection.inputStream.bufferedReader().use { it.readText() }
-                            } catch (error: Exception) {
-                                failures.add("$endpoint: ${error.message ?: error.javaClass.simpleName}")
-                            } finally {
-                                connection?.disconnect()
-                            }
-                        }
-
-                        throw IllegalStateException(failures.joinToString("; "))
-                    }
                     .filter { it.distanceMeters <= 2000.0 }
-                    .minByOrNull { it.distanceMeters }
+                    .sortedBy { it.distanceMeters }
+                    .take(10)
 
                 runOnUiThread {
-                    if (nearest == null) {
+                    if (nearbyMosques.isEmpty()) {
                         Toast.makeText(
                             this,
-                            "No mosque found within 2 km",
+                            "No nearby mosques found on the map. Use the manual location button.",
                             Toast.LENGTH_LONG
                         ).show()
                         return@runOnUiThread
                     }
 
-                    Preferences.setLocation(this, nearest.latitude, nearest.longitude)
-                    val mosqueName = nearest.name?.takeIf { it.isNotBlank() }
-                    locationText.text = if (mosqueName != null) {
-                        "$mosqueName — ${nearest.distanceMeters.toInt()} m away"
-                    } else {
-                        "Nearest mosque — ${nearest.distanceMeters.toInt()} m away"
-                    }
-                    if (Preferences.isEnabled(this)) GeofenceManager.add(this)
-                    updateStatus()
-                    Toast.makeText(
-                        this,
-                        "Mosque selected automatically",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    val labels = nearbyMosques.mapIndexed { index, mosque ->
+                        val name = mosque.name?.takeIf { it.isNotBlank() }
+                            ?: "Mosque ${index + 1}"
+                        "$name — ${mosque.distanceMeters.toInt()} m"
+                    }.toTypedArray()
+
+                    androidx.appcompat.app.AlertDialog.Builder(this)
+                        .setTitle("Nearby mosques")
+                        .setItems(labels) { _, selectedIndex ->
+                            saveMosqueLocation(nearbyMosques[selectedIndex])
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -287,6 +248,54 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun fetchMapResponse(query: String): String {
+        val endpoints = listOf(
+            "https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter"
+        )
+        val failures = mutableListOf<String>()
+
+        for (endpoint in endpoints) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = URL(endpoint).openConnection() as HttpURLConnection
+                connection.connectTimeout = 20_000
+                connection.readTimeout = 30_000
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/x-www-form-urlencoded; charset=UTF-8"
+                )
+                connection.setRequestProperty("User-Agent", "SilentMasjid/1.0")
+                val body = "data=" + URLEncoder.encode(query, "UTF-8")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+                val responseCode = connection.responseCode
+                if (responseCode != HttpURLConnection.HTTP_OK) {
+                    failures.add("$endpoint returned HTTP $responseCode")
+                    continue
+                }
+                return connection.inputStream.bufferedReader().use { it.readText() }
+            } catch (error: Exception) {
+                failures.add("$endpoint: ${error.message ?: error.javaClass.simpleName}")
+            } finally {
+                connection?.disconnect()
+            }
+        }
+
+        throw IllegalStateException(failures.joinToString("; "))
+    }
+
+    private fun saveMosqueLocation(mosque: MosqueResult) {
+        Preferences.setLocation(this, mosque.latitude, mosque.longitude)
+        val mosqueName = mosque.name?.takeIf { it.isNotBlank() } ?: "Selected mosque"
+        locationText.text = "$mosqueName — ${mosque.distanceMeters.toInt()} m away"
+        if (Preferences.isEnabled(this)) GeofenceManager.add(this)
+        updateStatus()
+        Toast.makeText(this, "Mosque location saved", Toast.LENGTH_SHORT).show()
     }
 
     private fun parseMosques(json: JSONObject): List<MosqueResult> {

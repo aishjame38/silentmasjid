@@ -52,7 +52,7 @@
                 android:id="@+id/setLocationButton"
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
-                android:text="Find nearest mosque automatically"/>
+                android:text="Show nearby mosques"/>
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/useCurrentLocationButton"
