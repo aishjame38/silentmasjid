@@ -168,27 +168,31 @@ class MainActivity : AppCompatActivity() {
             try {
                 val latDelta = 0.018
                 val lonDelta = 0.018
+                val south = currentLatitude - latDelta
+                val west = currentLongitude - lonDelta
+                val north = currentLatitude + latDelta
+                val east = currentLongitude + lonDelta
                 val query = """
                     [out:json][timeout:20];
                     (
                       node["amenity"="place_of_worship"]
-                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
-                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                        ($south,$west,$north,$east);
                       way["amenity"="place_of_worship"]
-                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
-                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                        ($south,$west,$north,$east);
                       relation["amenity"="place_of_worship"]
-                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
-                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                        ($south,$west,$north,$east);
                       node["building"="mosque"]
-                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
-                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                        ($south,$west,$north,$east);
                       way["building"="mosque"]
-                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
-                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                        ($south,$west,$north,$east);
                       relation["building"="mosque"]
-                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
-                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                        ($south,$west,$north,$east);
+                      nwr["name"~"masjid|mosque|taqwa|palli|மஸ்ஜித|பள்ளிவாசல்|தஃக்வா",i]
+                        ($south,$west,$north,$east);
+                      nwr["name:ta"~"masjid|mosque|taqwa|palli|மஸ்ஜித|பள்ளிவாசல்|தஃக்வா",i]
+                        ($south,$west,$north,$east);
+                      nwr["alt_name"~"masjid|mosque|taqwa|palli|மஸ்ஜித|பள்ளிவாசல்|தஃக்வா",i]
+                        ($south,$west,$north,$east);
                     );
                     out center tags;
                 """.trimIndent()
@@ -324,11 +328,15 @@ class MainActivity : AppCompatActivity() {
             if (latitude.isNaN() || longitude.isNaN()) continue
 
             val tags = element.optJSONObject("tags")
-            val name = tags?.optString("name")?.takeIf { it.isNotBlank() }
+            val nameKeys = listOf("name", "name:en", "name:ta", "alt_name", "official_name")
+            val names = nameKeys.mapNotNull { key ->
+                tags?.optString(key)?.takeIf { it.isNotBlank() }
+            }
+            val name = names.firstOrNull()
             val religion = tags?.optString("religion")?.lowercase()
             val denotation = tags?.optString("denomination")?.lowercase()
             val building = tags?.optString("building")?.lowercase()
-            val nameText = name?.lowercase().orEmpty()
+            val nameText = names.joinToString(" ").lowercase()
             val isMuslim = building == "mosque" ||
                 religion == "muslim" ||
                 religion == "sunni" ||
@@ -342,6 +350,7 @@ class MainActivity : AppCompatActivity() {
                 nameText.contains("palli") ||
                 nameText.contains("taqwa") ||
                 nameText.contains("மஸ்ஜித்") ||
+                nameText.contains("மஸ்ஜித") ||
                 nameText.contains("பள்ளிவாசல்") ||
                 nameText.contains("தஃக்வா")
             if (!isMuslim) continue
