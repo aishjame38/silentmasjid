@@ -54,6 +54,13 @@
                 android:layout_height="56dp"
                 android:text="Find nearest mosque automatically"/>
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/useCurrentLocationButton"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Use my current location instead"/>
+
             <TextView
                 android:id="@+id/locationText"
                 android:layout_width="match_parent"

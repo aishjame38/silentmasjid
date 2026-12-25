@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
         radiusLabel = findViewById(R.id.radiusLabel)
 
         val setLocationButton = findViewById<MaterialButton>(R.id.setLocationButton)
+        val useCurrentLocationButton = findViewById<MaterialButton>(R.id.useCurrentLocationButton)
         val permissionButton = findViewById<MaterialButton>(R.id.permissionButton)
         val enabledSwitch = findViewById<SwitchMaterial>(R.id.enabledSwitch)
         val radiusSlider = findViewById<Slider>(R.id.radiusSlider)
@@ -72,6 +73,7 @@ class MainActivity : AppCompatActivity() {
         radiusLabel.text = "Silence radius: ${radiusSlider.value.toInt()} m"
 
         setLocationButton.setOnClickListener { findNearestMosque() }
+        useCurrentLocationButton.setOnClickListener { findNearestMosque(manual = true) }
 
         radiusSlider.addOnChangeListener { _, value, fromUser ->
             radiusLabel.text = "Silence radius: ${value.toInt()} m"
@@ -106,7 +108,7 @@ class MainActivity : AppCompatActivity() {
         updateStatus()
     }
 
-    private fun findNearestMosque() {
+    private fun findNearestMosque(manual: Boolean = false) {
         val fineGranted = ContextCompat.checkSelfPermission(
             this, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -132,7 +134,16 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "Could not get your location", Toast.LENGTH_LONG).show()
                         return@addOnSuccessListener
                     }
-                    searchNearestMosque(location.latitude, location.longitude)
+                    if (manual) {
+                        Preferences.setLocation(this, location.latitude, location.longitude)
+                        locationText.text =
+                            "Saved at your location: ${"%.5f".format(location.latitude)}, ${"%.5f".format(location.longitude)}"
+                        if (Preferences.isEnabled(this)) GeofenceManager.add(this)
+                        updateStatus()
+                        Toast.makeText(this, "Mosque location saved here", Toast.LENGTH_SHORT).show()
+                    } else {
+                        searchNearestMosque(location.latitude, location.longitude)
+                    }
                 }
                 .addOnFailureListener {
                     Toast.makeText(this, "Could not get your location", Toast.LENGTH_LONG).show()
@@ -168,25 +179,20 @@ class MainActivity : AppCompatActivity() {
                       relation["amenity"="place_of_worship"]
                         (${currentLatitude - latDelta},${currentLongitude - lonDelta},
                          ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                      node["building"="mosque"]
+                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
+                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                      way["building"="mosque"]
+                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
+                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
+                      relation["building"="mosque"]
+                        (${currentLatitude - latDelta},${currentLongitude - lonDelta},
+                         ${currentLatitude + latDelta},${currentLongitude + lonDelta});
                     );
                     out center tags;
                 """.trimIndent()
 
-                val url = URL(
-                    "https://overpass-api.de/api/interpreter?" +
-                        "data=" + URLEncoder.encode(query, "UTF-8")
-                )
-                val connection = url.openConnection() as HttpURLConnection
-                connection.connectTimeout = 20_000
-                connection.readTimeout = 20_000
-                connection.requestMethod = "GET"
-
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                    throw IllegalStateException("Map search returned ${connection.responseCode}")
-                }
-
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                connection.disconnect()
+                val response = fetchMapResponse(query)
 
                 val mosques = parseMosques(JSONObject(response))
                 val nearest = mosques
@@ -203,6 +209,45 @@ class MainActivity : AppCompatActivity() {
                             mosque.longitude,
                             distance
                         )
+                    }
+
+                    private fun fetchMapResponse(query: String): String {
+                        val endpoints = listOf(
+                            "https://overpass-api.de/api/interpreter",
+                            "https://overpass.kumi.systems/api/interpreter"
+                        )
+                        val failures = mutableListOf<String>()
+
+                        for (endpoint in endpoints) {
+                            var connection: HttpURLConnection? = null
+                            try {
+                                connection = URL(endpoint).openConnection() as HttpURLConnection
+                                connection.connectTimeout = 20_000
+                                connection.readTimeout = 30_000
+                                connection.requestMethod = "POST"
+                                connection.doOutput = true
+                                connection.setRequestProperty(
+                                    "Content-Type",
+                                    "application/x-www-form-urlencoded; charset=UTF-8"
+                                )
+                                connection.setRequestProperty("User-Agent", "SilentMasjid/1.0")
+                                val body = "data=" + URLEncoder.encode(query, "UTF-8")
+                                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+                                val responseCode = connection.responseCode
+                                if (responseCode != HttpURLConnection.HTTP_OK) {
+                                    failures.add("$endpoint returned HTTP $responseCode")
+                                    continue
+                                }
+                                return connection.inputStream.bufferedReader().use { it.readText() }
+                            } catch (error: Exception) {
+                                failures.add("$endpoint: ${error.message ?: error.javaClass.simpleName}")
+                            } finally {
+                                connection?.disconnect()
+                            }
+                        }
+
+                        throw IllegalStateException(failures.joinToString("; "))
                     }
                     .filter { it.distanceMeters <= 2000.0 }
                     .minByOrNull { it.distanceMeters }
@@ -266,8 +311,10 @@ class MainActivity : AppCompatActivity() {
             val name = tags?.optString("name")?.takeIf { it.isNotBlank() }
             val religion = tags?.optString("religion")?.lowercase()
             val denotation = tags?.optString("denomination")?.lowercase()
+            val building = tags?.optString("building")?.lowercase()
             val nameText = name?.lowercase().orEmpty()
-            val isMuslim = religion == "muslim" ||
+            val isMuslim = building == "mosque" ||
+                religion == "muslim" ||
                 religion == "sunni" ||
                 religion == "shia" ||
                 denotation?.contains("sunni") == true ||
@@ -276,7 +323,11 @@ class MainActivity : AppCompatActivity() {
                 nameText.contains("masjid") ||
                 nameText.contains("jamaat") ||
                 nameText.contains("jama'") ||
-                nameText.contains("palli")
+                nameText.contains("palli") ||
+                nameText.contains("taqwa") ||
+                nameText.contains("மஸ்ஜித்") ||
+                nameText.contains("பள்ளிவாசல்") ||
+                nameText.contains("தஃக்வா")
             if (!isMuslim) continue
             mosques.add(MosqueResult(name, latitude, longitude, 0.0))
         }
